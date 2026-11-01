@@ -1,9 +1,9 @@
-import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
 import params as p
-from plots import draw, GRADE_NAMES
+from plots import GRADE_NAMES
+from interactive_plots import build_interactive_plot, plot_config, review_details
 from simulation import learning_phase, simulate
 
 st.set_page_config(page_title='Модель FSRS', layout='wide')
@@ -65,22 +65,66 @@ if with_reviews and reviews:
         st.caption('1 — провал: стабильность падает. После любого повторения '
                    'уровень восстанавливается, меняется только скорость забывания.')
 
-fig, ax = plt.subplots(figsize=(11, 5))
-draw(ax, t, L, reviews, theta)
+# ---------- Интерактивное отображение (расчёт модели не меняется) ----------
+with st.expander('Настройки графика', expanded=False):
+    focus_forgetting = st.checkbox(
+        'Детали забывания', value=False,
+        help='Увеличить область после обучения по обеим осям. '
+             'Все исходные точки сохраняются.')
+    show_review_lines = st.checkbox('Показывать вертикальные линии повторений', value=True)
+    scroll_zoom = st.checkbox('Масштабировать колёсиком мыши', value=True)
+
+st.session_state.setdefault('chart_view_revision', 0)
+if st.button('Сбросить масштаб', help='Вернуться к исходному виду выбранного режима.'):
+    st.session_state.chart_view_revision += 1
+
+view_revision = repr((theta, with_reviews, tuple(grades), focus_forgetting,
+                      show_review_lines, st.session_state.chart_view_revision))
+fig = build_interactive_plot(
+    t, L, reviews, theta,
+    focus_forgetting=focus_forgetting,
+    show_review_lines=show_review_lines,
+    view_revision=view_revision,
+)
+config = plot_config(scroll_zoom)
+st.plotly_chart(fig, width='stretch', config=config, key='fsrs-trajectory')
+st.caption(
+    'Наведи на кривую или вертикаль повторения — появятся значения. '
+    'Выдели мышью прямоугольник, чтобы приблизить область сразу по двум осям. '
+    'Колёсико — приблизить/отдалить; «Pan» на панели — перемещать график. '
+    'Двойной щелчок или «Сбросить масштаб» — исходный вид. '
+    'Деления осей подстраиваются автоматически. Клик по легенде скрывает серию.')
 
 below = np.where((t > p.T_LEARN) & (L <= theta))[0]
-if not with_reviews and len(below):
-    i = below[0]
-    ax.plot(t[i], L[i], 'o', color='red')
-    ax.annotate(f'порог достигнут\nна {t[i]:.1f} день', (t[i], L[i]),
-                xytext=(10, 15), textcoords='offset points')
+details = review_details(t, L, reviews)
+if details:
+    with st.expander('Подробности повторений', expanded=False):
+        st.dataframe([
+            {
+                '№': row['number'],
+                'День': row['day'],
+                'Оценка': fmt(row['grade']),
+                'До': f"{row['before']:.4f} ({row['before']:.2%})",
+                'После': f"{row['after']:.4f} ({row['after']:.2%})",
+                'Падение, п.п.': round(row['drop_pp'], 3),
+                'Интервал, дней': row['interval'],
+            }
+            for row in details
+        ], hide_index=True, width='stretch')
+        st.caption('Интервал — от конца обучения либо предыдущего повторения. '
+                   'Падение — разница между восстановленным уровнем и уровнем до повторения, '
+                   'в процентных пунктах (не относительных процентах).')
 
-ax.set_xlabel('Время, дни')
-ax.set_ylabel('Уровень освоения')
-ax.set_ylim(0, 1.02)
-ax.grid(alpha=0.3)
-ax.legend()
-st.pyplot(fig)
+with st.expander('Сохранить график', expanded=False):
+    st.caption('HTML сохраняет интерактивность и открывается без интернета. '
+               'Для PNG нажми значок камеры на панели графика. '
+               'HTML открывается в исходном масштабе выбранного режима; '
+               'текущий масштаб браузера сохраняется только в PNG.')
+    st.download_button(
+        'Скачать интерактивный HTML',
+        data=fig.to_html(full_html=True, include_plotlyjs=True, config=config),
+        file_name='fsrs-chart.html', mime='text/html',
+    )
 
 if with_reviews:
     if reviews:
